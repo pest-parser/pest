@@ -336,10 +336,45 @@ fn get_node_tag<'i>(
     }
 }
 
+fn unescape_or_err(pair: &Pair<'_, Rule>, message: &str) -> Result<String, Vec<Error<Rule>>> {
+    unescape(pair.as_str()).ok_or_else(|| {
+        vec![Error::new_from_span(
+            ErrorVariant::CustomError {
+                message: message.to_owned(),
+            },
+            pair.as_span(),
+        )]
+    })
+}
+
+fn parse_peek_index(pair: &Pair<'_, Rule>) -> Result<i32, Vec<Error<Rule>>> {
+    pair.as_str().parse().map_err(|_| {
+        vec![Error::new_from_span(
+            ErrorVariant::CustomError {
+                message: "number cannot overflow i32".to_owned(),
+            },
+            pair.as_span(),
+        )]
+    })
+}
+
 fn consume_expr<'i>(
-    pairs: Peekable<Pairs<'i, Rule>>,
+    mut pairs: Peekable<Pairs<'i, Rule>>,
     pratt: &PrattParser<Rule>,
 ) -> Result<ParserNode<'i>, Vec<Error<Rule>>> {
+    // A leading `|` is only skipped at the start of a rule body; the Pratt
+    // parser would panic on it anywhere else.
+    if let Some(pair) = pairs.peek()
+        && pair.as_rule() == Rule::choice_operator
+    {
+        return Err(vec![Error::new_from_span(
+            ErrorVariant::CustomError {
+                message: "a leading `|` is only allowed at the start of a rule".to_owned(),
+            },
+            pair.as_span(),
+        )]);
+    }
+
     fn unaries<'i>(
         mut pairs: Peekable<Pairs<'i, Rule>>,
         pratt: &PrattParser<Rule>,
@@ -399,8 +434,7 @@ fn consume_expr<'i>(
                         let mut pairs = pair.into_inner();
                         pairs.next().unwrap(); // opening_paren
                         let contents_pair = pairs.next().unwrap();
-                        let string =
-                            unescape(contents_pair.as_str()).expect("incorrect string literal");
+                        let string = unescape_or_err(&contents_pair, "incorrect string literal")?;
                         ParserNode {
                             expr: ParserExpr::PushLiteral(string[1..string.len() - 1].to_owned()),
                             span: contents_pair.clone().as_span(),
@@ -423,7 +457,7 @@ fn consume_expr<'i>(
                             Rule::range_operator => 0,
                             Rule::integer => {
                                 pairs.next().unwrap(); // ..
-                                pair_start.as_str().parse().unwrap()
+                                parse_peek_index(&pair_start)?
                             }
                             _ => unreachable!("peek start"),
                         };
@@ -432,7 +466,7 @@ fn consume_expr<'i>(
                             Rule::closing_brack => None,
                             Rule::integer => {
                                 pairs.next().unwrap(); // }
-                                Some(pair_end.as_str().parse().unwrap())
+                                Some(parse_peek_index(&pair_end)?)
                             }
                             _ => unreachable!("peek end"),
                         };
@@ -446,14 +480,14 @@ fn consume_expr<'i>(
                         span: pair.clone().as_span(),
                     },
                     Rule::string => {
-                        let string = unescape(pair.as_str()).expect("incorrect string literal");
+                        let string = unescape_or_err(&pair, "incorrect string literal")?;
                         ParserNode {
                             expr: ParserExpr::Str(string[1..string.len() - 1].to_owned()),
                             span: pair.clone().as_span(),
                         }
                     }
                     Rule::insensitive_string => {
-                        let string = unescape(pair.as_str()).expect("incorrect string literal");
+                        let string = unescape_or_err(&pair, "incorrect string literal")?;
                         ParserNode {
                             expr: ParserExpr::Insens(string[2..string.len() - 1].to_owned()),
                             span: pair.clone().as_span(),
@@ -462,11 +496,11 @@ fn consume_expr<'i>(
                     Rule::range => {
                         let mut pairs = pair.into_inner();
                         let pair = pairs.next().unwrap();
-                        let start = unescape(pair.as_str()).expect("incorrect char literal");
+                        let start = unescape_or_err(&pair, "incorrect char literal")?;
                         let start_pos = pair.clone().as_span().start_pos();
                         pairs.next();
                         let pair = pairs.next().unwrap();
-                        let end = unescape(pair.as_str()).expect("incorrect char literal");
+                        let end = unescape_or_err(&pair, "incorrect char literal")?;
                         let end_pos = pair.clone().as_span().end_pos();
 
                         ParserNode {
@@ -1638,6 +1672,119 @@ mod tests {
   = number cannot overflow u32")]
     fn repeat_exact_overflow() {
         let input = "rule = { \"\"{4294967297} }";
+
+        let pairs = PestParser::parse(Rule::grammar_rules, input).unwrap();
+        unwrap_or_report(consume_rules_with_spans(pairs));
+    }
+
+    #[test]
+    #[should_panic(expected = "grammar error
+
+ --> 1:15
+  |
+1 | rule = { PEEK[2147483648..] }
+  |               ^--------^
+  |
+  = number cannot overflow i32")]
+    fn peek_slice_overflow() {
+        let input = "rule = { PEEK[2147483648..] }";
+
+        let pairs = PestParser::parse(Rule::grammar_rules, input).unwrap();
+        unwrap_or_report(consume_rules_with_spans(pairs));
+    }
+
+    #[test]
+    #[should_panic(expected = "grammar error
+
+ --> 1:10
+  |
+1 | rule = { \"\\u{D800}\" }
+  |          ^--------^
+  |
+  = incorrect string literal")]
+    fn string_invalid_unicode_escape() {
+        let input = r#"rule = { "\u{D800}" }"#;
+
+        let pairs = PestParser::parse(Rule::grammar_rules, input).unwrap();
+        unwrap_or_report(consume_rules_with_spans(pairs));
+    }
+
+    #[test]
+    #[should_panic(expected = "grammar error
+
+ --> 1:11
+  |
+1 | rule = { (| \"x\") }
+  |           ^
+  |
+  = a leading `|` is only allowed at the start of a rule")]
+    fn leading_choice_in_parens() {
+        let input = r#"rule = { (| "x") }"#;
+
+        let pairs = PestParser::parse(Rule::grammar_rules, input).unwrap();
+        unwrap_or_report(consume_rules_with_spans(pairs));
+    }
+
+    #[test]
+    #[should_panic(expected = "grammar error
+
+ --> 1:17
+  |
+1 | rule = { PEEK[..2147483648] }
+  |                 ^--------^
+  |
+  = number cannot overflow i32")]
+    fn peek_slice_end_overflow() {
+        let input = "rule = { PEEK[..2147483648] }";
+
+        let pairs = PestParser::parse(Rule::grammar_rules, input).unwrap();
+        unwrap_or_report(consume_rules_with_spans(pairs));
+    }
+
+    #[test]
+    #[should_panic(expected = "grammar error
+
+ --> 1:10
+  |
+1 | rule = { ^\"\\u{D800}\" }
+  |          ^---------^
+  |
+  = incorrect string literal")]
+    fn insensitive_string_invalid_unicode_escape() {
+        let input = r#"rule = { ^"\u{D800}" }"#;
+
+        let pairs = PestParser::parse(Rule::grammar_rules, input).unwrap();
+        unwrap_or_report(consume_rules_with_spans(pairs));
+    }
+
+    #[test]
+    #[should_panic(expected = "grammar error
+
+ --> 1:10
+  |
+1 | rule = { '\\u{D800}'..'z' }
+  |          ^--------^
+  |
+  = incorrect char literal")]
+    fn range_invalid_unicode_escape() {
+        let input = r#"rule = { '\u{D800}'..'z' }"#;
+
+        let pairs = PestParser::parse(Rule::grammar_rules, input).unwrap();
+        unwrap_or_report(consume_rules_with_spans(pairs));
+    }
+
+    #[cfg(feature = "grammar-extras")]
+    #[test]
+    #[should_panic(expected = "grammar error
+
+ --> 1:23
+  |
+1 | rule = { PUSH_LITERAL(\"\\u{D800}\") }
+  |                       ^--------^
+  |
+  = incorrect string literal")]
+    fn push_literal_invalid_unicode_escape() {
+        let input = r#"rule = { PUSH_LITERAL("\u{D800}") }"#;
 
         let pairs = PestParser::parse(Rule::grammar_rules, input).unwrap();
         unwrap_or_report(consume_rules_with_spans(pairs));
