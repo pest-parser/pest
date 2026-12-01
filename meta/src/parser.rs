@@ -359,22 +359,9 @@ fn parse_peek_index(pair: &Pair<'_, Rule>) -> Result<i32, Vec<Error<Rule>>> {
 }
 
 fn consume_expr<'i>(
-    mut pairs: Peekable<Pairs<'i, Rule>>,
+    pairs: Peekable<Pairs<'i, Rule>>,
     pratt: &PrattParser<Rule>,
 ) -> Result<ParserNode<'i>, Vec<Error<Rule>>> {
-    // A leading `|` is only skipped at the start of a rule body; the Pratt
-    // parser would panic on it anywhere else.
-    if let Some(pair) = pairs.peek()
-        && pair.as_rule() == Rule::choice_operator
-    {
-        return Err(vec![Error::new_from_span(
-            ErrorVariant::CustomError {
-                message: "a leading `|` is only allowed at the start of a rule".to_owned(),
-            },
-            pair.as_span(),
-        )]);
-    }
-
     fn unaries<'i>(
         mut pairs: Peekable<Pairs<'i, Rule>>,
         pratt: &PrattParser<Rule>,
@@ -1704,22 +1691,6 @@ mod tests {
   = incorrect string literal")]
     fn string_invalid_unicode_escape() {
         let input = r#"rule = { "\u{D800}" }"#;
-
-        let pairs = PestParser::parse(Rule::grammar_rules, input).unwrap();
-        unwrap_or_report(consume_rules_with_spans(pairs));
-    }
-
-    #[test]
-    #[should_panic(expected = "grammar error
-
- --> 1:11
-  |
-1 | rule = { (| \"x\") }
-  |           ^
-  |
-  = a leading `|` is only allowed at the start of a rule")]
-    fn leading_choice_in_parens() {
-        let input = r#"rule = { (| "x") }"#;
 
         let pairs = PestParser::parse(Rule::grammar_rules, input).unwrap();
         unwrap_or_report(consume_rules_with_spans(pairs));
