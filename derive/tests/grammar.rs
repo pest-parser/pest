@@ -264,6 +264,32 @@ fn choice_prefix() {
 }
 
 #[test]
+fn choice_prefix_nested() {
+    parses_to! {
+        parser: GrammarParser,
+        input: "abc0",
+        rule: Rule::choice_prefix_nested,
+        tokens: [
+            choice_prefix_nested(0, 4, [
+                string(0, 3),
+                range(3, 4)
+            ])
+        ]
+    };
+    parses_to! {
+        parser: GrammarParser,
+        input: "00",
+        rule: Rule::choice_prefix_nested,
+        tokens: [
+            choice_prefix_nested(0, 2, [
+                range(0, 1),
+                range(1, 2)
+            ])
+        ]
+    };
+}
+
+#[test]
 fn node_tag() {
     parses_to! {
         parser: GrammarParser,

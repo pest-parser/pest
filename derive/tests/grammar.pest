@@ -26,6 +26,7 @@ neg_pred_with_tag = { (!neg_pred_tag_bar ~ #tag_foo = string)+ }
 neg_pred_tag_bar = _{ #tag_bar = range }
 choice = { string | range }
 choice_prefix = { | string | range }
+choice_prefix_nested = { (| string | range) ~ PUSH(| range) }
 optional = { string? }
 repeat = { string* }
 repeat_atomic = @{ string* }

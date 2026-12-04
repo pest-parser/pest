@@ -295,12 +295,7 @@ fn consume_rules_with_spans(
 
             pairs.next().unwrap(); // opening_brace
 
-            // skip initial infix operators
-            let mut inner_nodes = pairs.next().unwrap().into_inner().peekable();
-            if inner_nodes.peek().unwrap().as_rule() == Rule::choice_operator {
-                inner_nodes.next().unwrap();
-            }
-
+            let inner_nodes = pairs.next().unwrap().into_inner().peekable();
             let node = consume_expr(inner_nodes, &pratt)?;
 
             Ok(ParserRule {
@@ -359,7 +354,7 @@ fn parse_peek_index(pair: &Pair<'_, Rule>) -> Result<i32, Vec<Error<Rule>>> {
 }
 
 fn consume_expr<'i>(
-    pairs: Peekable<Pairs<'i, Rule>>,
+    mut pairs: Peekable<Pairs<'i, Rule>>,
     pratt: &PrattParser<Rule>,
 ) -> Result<ParserNode<'i>, Vec<Error<Rule>>> {
     fn unaries<'i>(
@@ -723,6 +718,9 @@ fn consume_expr<'i>(
         }
         _ => unreachable!("infix"),
     };
+
+    // `expression` allows a leading `|`, in a rule body and inside `(...)` or `PUSH(...)`
+    pairs.next_if(|pair| pair.as_rule() == Rule::choice_operator);
 
     pratt.map_primary(term).map_infix(infix).parse(pairs)
 }
@@ -1625,6 +1623,32 @@ mod tests {
             Ok(ok) => panic!("expected Err, but found {ok}"),
             Err(e) => panic!("grammar error\n\n{e}"),
         }
+    }
+
+    #[test]
+    fn ast_leading_choice_in_nested_expressions() {
+        let ast = |input| {
+            let pairs = PestParser::parse(Rule::grammar_rules, input).unwrap();
+            let rules = consume_rules_with_spans(pairs).unwrap();
+            rules.into_iter().map(convert_rule).collect::<Vec<_>>()
+        };
+
+        assert_eq!(
+            ast(r#"rule = { (| "a" | "b") ~ PUSH(| "c") ~ !(| "d")* }"#),
+            ast(r#"rule = { ("a" | "b") ~ PUSH("c") ~ !("d")* }"#),
+        );
+        assert_eq!(
+            ast("a = {\n    | \"x\"\n    | \"y\"\n}"),
+            ast(r#"a = { "x" | "y" }"#),
+        );
+        assert_eq!(
+            ast("a = {\n    (| \"x\"\n    | \"y\")\n}"),
+            ast(r#"a = { ("x" | "y") }"#),
+        );
+        assert_eq!(
+            ast("a = {\n    PUSH(| \"x\"\n    | \"y\")\n}"),
+            ast(r#"a = { PUSH("x" | "y") }"#),
+        );
     }
 
     #[test]
