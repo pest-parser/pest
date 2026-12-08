@@ -194,7 +194,7 @@
 //! | `e?`                  | optionally matches `e`                                     |
 //! | `&e`                  | matches `e` without making progress                        |
 //! | `!e`                  | matches if `e` doesn't match without making progress       |
-//! | `PUSH(e)`             | matches `e` and pushes it's captured string down the stack |
+//! | `PUSH(e)`             | matches `e` and pushes its captured string down the stack  |
 //!
 //! where `e`, `e1`, and `e2` are expressions.
 //!
