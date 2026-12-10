@@ -120,6 +120,67 @@ enum PrattOrPrecClimber<'a> {
     PrecClimber(&'a pest::prec_climber::PrecClimber<Rule>),
 }
 
+/// Rule used by the hand-written EOI parser below. It is a separate enum
+/// from `Rule` because the generated `Rule::EOI` variant only exists when
+/// the grammar actually uses `EOI`; the Pratt parser must recognise the
+/// EOI pair by rule name instead.
+#[allow(non_camel_case_types, clippy::upper_case_acronyms)]
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+enum EoiRule {
+    program,
+    expression,
+    number,
+    plus,
+    EOI,
+}
+
+struct EoiParser;
+
+impl Parser<EoiRule> for EoiParser {
+    fn parse(rule: EoiRule, input: &str) -> Result<Pairs<'_, EoiRule>, Error<EoiRule>> {
+        fn number(
+            state: Box<ParserState<'_, EoiRule>>,
+        ) -> ParseResult<Box<ParserState<'_, EoiRule>>> {
+            state.rule(EoiRule::number, |s| {
+                s.match_string("0").or_else(|s| {
+                    s.sequence(|s| {
+                        s.match_range('1'..'9')
+                            .and_then(|s| s.repeat(|s| s.match_range('0'..'9')))
+                    })
+                })
+            })
+        }
+
+        fn expression(
+            state: Box<ParserState<'_, EoiRule>>,
+        ) -> ParseResult<Box<ParserState<'_, EoiRule>>> {
+            state.rule(EoiRule::expression, |s| {
+                s.sequence(|s| {
+                    number(s).and_then(|s| {
+                        s.optional(|s| {
+                            s.sequence(|s| {
+                                s.rule(EoiRule::plus, |s| s.match_string("+"))
+                                    .and_then(number)
+                            })
+                        })
+                    })
+                })
+            })
+        }
+
+        state(input, |state| match rule {
+            EoiRule::program => state.rule(EoiRule::program, |s| {
+                s.sequence(|s| {
+                    s.start_of_input()
+                        .and_then(expression)
+                        .and_then(|s| s.rule(EoiRule::EOI, |s| s.end_of_input()))
+                })
+            }),
+            _ => unreachable!(),
+        })
+    }
+}
+
 fn consume(pair: Pair<Rule>, pratt_or_climber: &PrattOrPrecClimber) -> i32 {
     let primary = |pair| consume(pair, pratt_or_climber);
     let infix = |lhs: i32, op: Pair<Rule>, rhs: i32| match op.as_rule() {
@@ -290,4 +351,82 @@ fn const_pratt_macro_parse() {
             &PrattOrPrecClimber::ConstPratt(&PRATT)
         )
     );
+}
+
+#[test]
+fn pratt_parse_stops_at_eoi() {
+    // Regression test for pest-parser/pest#943: passing the pairs of a
+    // `program = { SOI ~ expr ~ EOI }` rule (with the EOI pair still in the
+    // stream) to the Pratt parser used to panic with
+    // "Expected operator, found EOI(...)".
+    let pratt = PrattParser::new().op(Op::infix(EoiRule::plus, Assoc::Left));
+
+    let mut pairs = EoiParser::parse(EoiRule::program, "1+2").unwrap();
+    let program = pairs.next().unwrap();
+    let mut inner = program.into_inner();
+    let expression = inner.next().unwrap();
+    let eoi = inner.next().unwrap();
+    assert_eq!(eoi.as_rule(), EoiRule::EOI);
+
+    let value = pratt
+        .map_primary(|primary| match primary.as_rule() {
+            EoiRule::number => primary.as_str().parse::<i32>().unwrap(),
+            _ => unreachable!(),
+        })
+        .map_infix(|lhs, op, rhs| match op.as_rule() {
+            EoiRule::plus => lhs + rhs,
+            _ => unreachable!(),
+        })
+        // Parse the expression's own pairs, with the trailing EOI pair
+        // from `program` still in the stream (pest-parser/pest#943).
+        .parse(expression.into_inner().chain(core::iter::once(eoi)));
+    assert_eq!(value, 3);
+}
+
+#[test]
+fn pratt_parse_eoi_after_postfix() {
+    // EOI must also stop parsing after a postfix-led expression, not be
+    // treated as a postfix operator candidate.
+    #[allow(non_camel_case_types, clippy::upper_case_acronyms)]
+    #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    enum PostfixRule {
+        expression,
+        number,
+        fac,
+        EOI,
+    }
+
+    struct PostfixParser;
+
+    impl Parser<PostfixRule> for PostfixParser {
+        fn parse(
+            rule: PostfixRule,
+            input: &str,
+        ) -> Result<Pairs<'_, PostfixRule>, Error<PostfixRule>> {
+            state(input, |state| match rule {
+                PostfixRule::expression => state.rule(PostfixRule::expression, |s| {
+                    s.sequence(|s| {
+                        s.rule(PostfixRule::number, |s| s.match_string("3"))
+                            .and_then(|s| s.rule(PostfixRule::fac, |s| s.match_string("!")))
+                            .and_then(|s| s.rule(PostfixRule::EOI, |s| s.end_of_input()))
+                    })
+                }),
+                _ => unreachable!(),
+            })
+        }
+    }
+
+    let pratt = PrattParser::new().op(Op::postfix(PostfixRule::fac));
+    let mut pairs = PostfixParser::parse(PostfixRule::expression, "3!").unwrap();
+    let value = pratt
+        .map_primary(|primary| match primary.as_rule() {
+            PostfixRule::number => primary.as_str().parse::<i32>().unwrap(),
+            _ => unreachable!(),
+        })
+        .map_postfix(|lhs, op| match op.as_rule() {
+            PostfixRule::fac => (1..=lhs).product(),
+            _ => unreachable!(),
+        })
+        .parse(pairs.next().unwrap().into_inner());
+    assert_eq!(value, 6);
 }

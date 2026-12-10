@@ -17,6 +17,7 @@ use core::ops::BitOr;
 
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
+use alloc::format;
 
 use crate::RuleType;
 use crate::iterators::Pair;
@@ -464,7 +465,19 @@ where
     /// [`map_postfix`]: struct.PrattParserMap.html#method.map_postfix
     /// [`map_infix`]: struct.PrattParserMap.html#method.map_infix
     pub fn parse<I: Iterator<Item = Pair<'i, R>>>(&mut self, pairs: I) -> T {
-        self.expr(&mut pairs.peekable(), 0)
+        // Drop a trailing EOI pair (from grammars like
+        // `program = { SOI ~ expr ~ EOI }`) so it is not mistaken for an
+        // operator candidate (pest-parser/pest#943). EOI semantically
+        // matches the empty span at the end of the input, so a pair whose
+        // rule formats as `EOI` and whose span is empty is the builtin
+        // EOI token, not a user rule that happens to be named `EOI`.
+        let mut pairs = pairs.peekable();
+        let value = self.expr(&mut pairs, 0);
+        // Consume the trailing EOI pair, if present.
+        if pairs.peek().is_some_and(|pair| is_eoi_pair(pair)) {
+            let _ = pairs.next();
+        }
+        value
     }
 
     fn expr<I: Iterator<Item = Pair<'i, R>>>(&mut self, pairs: &mut Peekable<I>, rbp: Prec) -> T {
@@ -526,11 +539,30 @@ where
         match pairs.peek() {
             Some(pair) => match self.pratt.get(&pair.as_rule()) {
                 Some((_, prec)) => prec,
+                // A trailing EOI pair ends the expression cleanly instead
+                // of being treated as an operator candidate
+                // (pest-parser/pest#943).
+                None if is_eoi_pair(pair) => 0,
                 None => panic!("Expected operator, found {}", pair),
             },
             None => 0,
         }
     }
+}
+
+/// Whether `pair` is the builtin `EOI` token.
+///
+/// `RuleType` only requires `Debug`, so there is no generic way to compare
+/// a rule against the generated `Rule::EOI` variant (which also only exists
+/// when the grammar uses `EOI`). The generated variant's `Debug` output is
+/// the rule name, so compare that, and require the empty span at the end
+/// of the input that the builtin `EOI` rule always produces -- this keeps
+/// a user rule that happens to be named `EOI` but consumes input from
+/// being silently swallowed.
+fn is_eoi_pair<R: RuleType>(pair: &Pair<'_, R>) -> bool {
+    format!("{:?}", pair.as_rule()) == "EOI"
+        && pair.as_str().is_empty()
+        && pair.as_span().end() == pair.as_span().start()
 }
 
 /// Convenience macro for building a const Pratt parser precedence table.
