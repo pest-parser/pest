@@ -430,3 +430,43 @@ fn pratt_parse_eoi_after_postfix() {
         .parse(pairs.next().unwrap().into_inner());
     assert_eq!(value, 6);
 }
+
+#[test]
+#[should_panic(expected = "after EOI")]
+fn pratt_parse_rejects_pairs_after_eoi() {
+    // Regression test: pairs after a trailing EOI pair (here
+    // `number, EOI, plus, number`) are malformed and must panic instead of
+    // silently returning the truncated expression before the EOI.
+    let pratt = PrattParser::new().op(Op::infix(EoiRule::plus, Assoc::Left));
+
+    let mut pairs = EoiParser::parse(EoiRule::program, "1").unwrap();
+    let program = pairs.next().unwrap();
+    let mut inner = program.into_inner();
+    let expression = inner.next().unwrap();
+    let eoi = inner.next().unwrap();
+    assert_eq!(eoi.as_rule(), EoiRule::EOI);
+
+    // Trailing `plus, number` pairs to place after the EOI pair.
+    let mut pairs = EoiParser::parse(EoiRule::program, "2+3").unwrap();
+    let program = pairs.next().unwrap();
+    let mut inner = program.into_inner();
+    let expression2 = inner.next().unwrap();
+    let mut trailing: Vec<_> = expression2.into_inner().collect();
+    trailing.remove(0); // drop `number(2)`, keep `plus, number(3)`
+
+    let _value = pratt
+        .map_primary(|primary| match primary.as_rule() {
+            EoiRule::number => primary.as_str().parse::<i32>().unwrap(),
+            _ => unreachable!(),
+        })
+        .map_infix(|lhs, op, rhs| match op.as_rule() {
+            EoiRule::plus => lhs + rhs,
+            _ => unreachable!(),
+        })
+        .parse(
+            expression
+                .into_inner()
+                .chain(core::iter::once(eoi))
+                .chain(trailing),
+        );
+}

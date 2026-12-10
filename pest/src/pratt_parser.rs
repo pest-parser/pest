@@ -476,6 +476,12 @@ where
         // Consume the trailing EOI pair, if present.
         if pairs.peek().is_some_and(|pair| is_eoi_pair(pair)) {
             let _ = pairs.next();
+            // EOI must be the last pair: anything after it is malformed
+            // input that should not be silently truncated
+            // (pest-parser/pest#943).
+            if let Some(pair) = pairs.peek() {
+                panic!("Expected end of input after EOI, found {}", pair);
+            }
         }
         value
     }
