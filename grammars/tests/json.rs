@@ -254,3 +254,19 @@ fn build_result_for_pair(pair: pest::iterators::Pair<Rule>) -> String {
     }
     out
 }
+
+#[test]
+fn error_location_points_at_failure_not_rule_start() {
+    // Regression test for pest-parser/pest#870.
+    // The second string ends at offset 21 (the closing quote); the parser
+    // then fails at the unexpected `world` token at offset 22 (1:23).
+    // Previously the error pointed at Pos(0) / (1, 1), the start of `json`.
+    let input = r#"{"name": "hello, the" world"}"#;
+    let error = JsonParser::parse(Rule::json, input).unwrap_err();
+    assert_eq!(
+        error.location,
+        pest::error::InputLocation::Pos(22),
+        "error: {error}"
+    );
+    assert_eq!(error.line_col, pest::error::LineColLocation::Pos((1, 23)));
+}

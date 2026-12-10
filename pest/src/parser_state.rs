@@ -608,6 +608,18 @@ pub struct ParserState<'i, R: RuleType> {
     neg_attempts: Vec<R>,
     /// Max position in the query from which we've tried to parse some rule but failed.
     attempt_pos: usize,
+    /// Furthest position at which a token (string/range/char) match failed
+    /// outside negative lookahead and outside atomic rules.
+    ///
+    /// `attempt_pos` only records the *start* position of a failed rule
+    /// (see `track`), so a failure in one alternative of a choice that made
+    /// progress before failing (pest-parser/pest#870) left the reported
+    /// error at the start of the outermost rule. This field records the
+    /// furthest such token-failure position instead, so the error location
+    /// can point at where parsing actually got stuck. Failures inside
+    /// atomic rules are skipped, mirroring `track`; atomic interiors are
+    /// typically speculative repetitions.
+    furthest_failure_pos: usize,
     /// Current atomicity status. For more information see `Atomicity`.
     atomicity: Atomicity,
     /// Helper structure tracking `Stack` status (used in case grammar contains stack PUSH/POP
@@ -673,13 +685,13 @@ where
             if state.parse_attempts.enabled {
                 Err(Error::new_from_pos_with_parsing_attempts(
                     variant,
-                    Position::new_internal(input, state.attempt_pos),
+                    Position::new_internal(input, state.error_position()),
                     state.parse_attempts.clone(),
                 ))
             } else {
                 Err(Error::new_from_pos(
                     variant,
-                    Position::new_internal(input, state.attempt_pos),
+                    Position::new_internal(input, state.error_position()),
                 ))
             }
         }
@@ -705,6 +717,7 @@ impl<'i, R: RuleType> ParserState<'i, R> {
             pos_attempts: vec![],
             neg_attempts: vec![],
             attempt_pos: 0,
+            furthest_failure_pos: 0,
             atomicity: Atomicity::NonAtomic,
             stack: Stack::new(),
             call_tracker: Default::default(),
@@ -977,6 +990,34 @@ impl<'i, R: RuleType> ParserState<'i, R> {
         }
     }
 
+    /// Position reported in the error built by [`state`].
+    ///
+    /// Normally this is `attempt_pos`, the start position of the failed
+    /// rules collected in `pos_attempts`/`neg_attempts`. If a token match
+    /// failed further into the input than any tracked rule attempt (for
+    /// example after an alternative of a choice consumed input before
+    /// failing), report that furthest failure position instead
+    /// (pest-parser/pest#870).
+    fn error_position(&self) -> usize {
+        if self.furthest_failure_pos > self.attempt_pos {
+            self.furthest_failure_pos
+        } else {
+            self.attempt_pos
+        }
+    }
+
+    fn note_token_failure(&mut self) {
+        // Mirror `track`: failures inside atomic rules are skipped, as
+        // atomic interiors are usually speculative repetitions whose token
+        // failures do not mark where the committed parse got stuck.
+        if self.lookahead != Lookahead::Negative && self.atomicity != Atomicity::Atomic {
+            let pos = self.position.pos();
+            if pos > self.furthest_failure_pos {
+                self.furthest_failure_pos = pos;
+            }
+        }
+    }
+
     fn track(
         &mut self,
         rule: R,
@@ -1212,6 +1253,9 @@ impl<'i, R: RuleType> ParserState<'i, R> {
     {
         let start_position = self.position.pos();
         let succeeded = self.position.match_char_by(f);
+        if !succeeded {
+            self.note_token_failure();
+        }
         if self.parse_attempts.enabled {
             let token = ParsingToken::BuiltInRule;
             self.handle_token_parse_result(start_position, token, succeeded);
@@ -1245,6 +1289,9 @@ impl<'i, R: RuleType> ParserState<'i, R> {
     pub fn match_string(mut self: Box<Self>, string: &str) -> ParseResult<Box<Self>> {
         let start_position = self.position.pos();
         let succeeded = self.position.match_string(string);
+        if !succeeded {
+            self.note_token_failure();
+        }
         if self.parse_attempts.enabled {
             let token = ParsingToken::Sensitive {
                 token: String::from(string),
@@ -1312,6 +1359,9 @@ impl<'i, R: RuleType> ParserState<'i, R> {
     pub fn match_insensitive(mut self: Box<Self>, string: &str) -> ParseResult<Box<Self>> {
         let start_position: usize = self.position().pos();
         let succeeded = self.position.match_insensitive(string);
+        if !succeeded {
+            self.note_token_failure();
+        }
         if self.parse_attempts.enabled {
             let token = ParsingToken::Insensitive {
                 token: String::from(string),
@@ -1354,6 +1404,9 @@ impl<'i, R: RuleType> ParserState<'i, R> {
             end: range.end,
         };
         let succeeded = self.position.match_range(range);
+        if !succeeded {
+            self.note_token_failure();
+        }
         if self.parse_attempts.enabled {
             self.handle_token_parse_result(start_position, token, succeeded);
         }
@@ -1436,10 +1489,11 @@ impl<'i, R: RuleType> ParserState<'i, R> {
     /// assert!(result.is_err());
     /// ```
     #[inline]
-    pub fn start_of_input(self: Box<Self>) -> ParseResult<Box<Self>> {
+    pub fn start_of_input(mut self: Box<Self>) -> ParseResult<Box<Self>> {
         if self.position.at_start() {
             Ok(self)
         } else {
+            self.note_token_failure();
             Err(self)
         }
     }
@@ -1466,10 +1520,11 @@ impl<'i, R: RuleType> ParserState<'i, R> {
     /// assert!(result.is_ok());
     /// ```
     #[inline]
-    pub fn end_of_input(self: Box<Self>) -> ParseResult<Box<Self>> {
+    pub fn end_of_input(mut self: Box<Self>) -> ParseResult<Box<Self>> {
         if self.position.at_end() {
             Ok(self)
         } else {
+            self.note_token_failure();
             Err(self)
         }
     }
