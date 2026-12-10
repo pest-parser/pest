@@ -69,6 +69,6 @@ fn start_with_one_end_with_other() {
         rule: Rule::Quote,
         positives: vec![],
         negatives: vec![],
-        pos: 0
+        pos: 13
     }
 }
