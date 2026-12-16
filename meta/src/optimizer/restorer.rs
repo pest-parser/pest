@@ -62,8 +62,12 @@ fn child_modifies_state(
 ) -> bool {
     expr.iter_top_down().any(|expr| match expr {
         OptimizedExpr::Push(_) => true,
+        #[cfg(feature = "grammar-extras")]
+        OptimizedExpr::PushLiteral(_) => true,
         OptimizedExpr::Ident(ref name) if name == "DROP" => true,
         OptimizedExpr::Ident(ref name) if name == "POP" => true,
+        // `POP_ALL` pops while it matches: a failure partway leaves the stack shorter
+        OptimizedExpr::Ident(ref name) if name == "POP_ALL" => true,
         OptimizedExpr::Ident(ref name) => match cache.get(name).cloned() {
             Some(option) => match option {
                 Some(cached) => cached,
@@ -120,6 +124,32 @@ mod tests {
             name: "rule".to_owned(),
             ty: RuleType::Normal,
             expr: box_tree!(Rep(RestoreOnErr(Push(Str("a".to_string()))))),
+        };
+
+        assert_eq!(
+            restore_on_err(rules[0].clone(), &to_optimized_hash_map(&rules)),
+            restored
+        );
+    }
+
+    #[test]
+    fn restore_choice_branch_with_pop_all() {
+        let rules = vec![OptimizedRule {
+            name: "rule".to_owned(),
+            ty: RuleType::Normal,
+            expr: box_tree!(Choice(
+                Ident("POP_ALL".to_owned()),
+                Ident("PEEK_ALL".to_owned())
+            )),
+        }];
+
+        let restored = OptimizedRule {
+            name: "rule".to_owned(),
+            ty: RuleType::Normal,
+            expr: box_tree!(Choice(
+                RestoreOnErr(Ident("POP_ALL".to_owned())),
+                Ident("PEEK_ALL".to_owned())
+            )),
         };
 
         assert_eq!(
