@@ -613,8 +613,8 @@ impl<'a, 'i> StackAnalysis<'a, 'i> {
     /// alternative or optional around it sees it. The optimizer wraps some branches in
     /// `RestoreOnErr`, which restores `s` on failure, and leaves others as they are, which
     /// keep what a failed `POP_ALL` removed. Which branches are wrapped depends on the
-    /// optimized shape of the grammar (choices are rotated, `PUSH_LITERAL` doesn't count), so
-    /// both stacks are taken as possible.
+    /// optimized shape of the grammar (choices are rotated), so both stacks are taken as
+    /// possible.
     fn failed(&mut self, err: Maybe, s: AbsStack) -> Maybe {
         err.map(|err| err.join(s))
     }
