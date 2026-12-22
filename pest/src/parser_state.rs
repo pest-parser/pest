@@ -1246,12 +1246,20 @@ impl<'i, R: RuleType> ParserState<'i, R> {
         let start_position = self.position.pos();
         let succeeded = self.position.match_string(string);
         if self.parse_attempts.enabled {
-            let token = ParsingToken::Sensitive {
-                token: String::from(string),
-            };
-            self.handle_token_parse_result(start_position, token, succeeded);
+            self.handle_string_parse_result(start_position, string, succeeded);
         }
         if succeeded { Ok(self) } else { Err(self) }
+    }
+
+    /// Tracks the result of [`ParserState::match_string`] out of line, so that the
+    /// fast path is small enough to inline.
+    #[cold]
+    #[inline(never)]
+    fn handle_string_parse_result(&mut self, start_position: usize, string: &str, succeeded: bool) {
+        let token = ParsingToken::Sensitive {
+            token: String::from(string),
+        };
+        self.handle_token_parse_result(start_position, token, succeeded);
     }
 
     /// Pushes the given literal to the stack, and always returns `Ok(Box<ParserState>)`.
