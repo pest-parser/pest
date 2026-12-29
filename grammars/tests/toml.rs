@@ -175,6 +175,41 @@ fn string() {
 }
 
 #[test]
+fn string_rejects_unescaped_control_characters() {
+    // TOML 1.0.0: inside a basic string every control character other than tab
+    // has to be escaped. `inner` is shared with `multi_line_string`, which does
+    // allow a raw line feed and carriage return, so those stay accepted.
+    for input in [
+        "a = \"\u{0}\"",
+        "a = \"\u{7}\"",
+        "a = \"\u{b}\"",
+        "a = \"\u{c}\"",
+        "a = \"\u{1b}\"",
+        "a = \"\u{1f}\"",
+        "a = \"\u{7f}\"",
+    ] {
+        assert!(
+            TomlParser::parse(Rule::toml, input).is_err(),
+            "expected {input:?} to be rejected"
+        );
+    }
+}
+
+#[test]
+fn strings_keep_accepting_tab_and_multi_line_newlines() {
+    for input in [
+        "a = \"x\ty\"",
+        "a = \"\"\"x\ny\"\"\"",
+        "a = \"\"\"x\r\ny\"\"\"",
+    ] {
+        assert!(
+            TomlParser::parse(Rule::toml, input).is_ok(),
+            "expected {input:?} to be accepted"
+        );
+    }
+}
+
+#[test]
 fn multi_line_string() {
     parses_to! {
         parser: TomlParser,

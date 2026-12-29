@@ -48,7 +48,7 @@ identifier = { (ASCII_ALPHANUMERIC | "_" | "-")+ }
 
 multi_line_string  = @{ "\"\"\"" ~ inner ~ "\"\"\"" }
 string             = @{ "\"" ~ inner ~ "\"" }
-inner              = @{ (!("\"" | "\\" | "\u{0000}" | "\u{001F}") ~ ANY)* ~ (escape ~ inner)? }
+inner              = @{ (!("\"" | "\\" | '\u{0000}'..'\u{0008}' | '\u{000B}'..'\u{000C}' | '\u{000E}'..'\u{001F}' | "\u{007F}") ~ ANY)* ~ (escape ~ inner)? }
 multi_line_literal = @{ "'''" ~ (!"'''" ~ ANY)* ~ "'''" }
 literal            = @{ "'" ~ (!"'" ~ ANY)* ~ "'" }
 
