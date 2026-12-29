@@ -778,6 +778,14 @@ impl<'i, R: RuleType> ParserState<'i, R> {
         Ok(self)
     }
 
+    /// Consumes one counted parser call, used by generated silent rules.
+    #[doc(hidden)]
+    #[inline]
+    pub fn check_call_limit(mut self: Box<Self>) -> ParseResult<Box<Self>> {
+        self = self.inc_call_check_limit()?;
+        Ok(self)
+    }
+
     /// Wrapper needed to generate tokens. This will associate the `R` type rule to the closure
     /// meant to match the rule.
     ///

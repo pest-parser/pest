@@ -134,9 +134,12 @@ impl Vm {
                             self.parse_expr(&rule.expr, state)
                         })
                     }),
-                    RuleType::Silent => state.atomic(Atomicity::Atomic, |state| {
-                        self.parse_expr(&rule.expr, state)
-                    }),
+                    RuleType::Silent => {
+                        let state = state.check_call_limit()?;
+                        state.atomic(Atomicity::Atomic, |state| {
+                            self.parse_expr(&rule.expr, state)
+                        })
+                    }
                     RuleType::Atomic => state.rule(&rule.name, |state| {
                         state.atomic(Atomicity::Atomic, |state| {
                             self.parse_expr(&rule.expr, state)
@@ -154,7 +157,10 @@ impl Vm {
                     RuleType::Normal => {
                         state.rule(&rule.name, move |state| self.parse_expr(&rule.expr, state))
                     }
-                    RuleType::Silent => self.parse_expr(&rule.expr, state),
+                    RuleType::Silent => {
+                        let state = state.check_call_limit()?;
+                        self.parse_expr(&rule.expr, state)
+                    }
                     RuleType::Atomic => state.rule(&rule.name, move |state| {
                         state.atomic(Atomicity::Atomic, move |state| {
                             self.parse_expr(&rule.expr, state)
