@@ -272,17 +272,15 @@ impl<R: RuleType> Error<R> {
         let mut chars = span.as_str().chars();
         let visualize_ws = matches!(chars.next(), Some('\n') | Some('\r'))
             || matches!(chars.last(), Some('\n') | Some('\r'));
-        let start_line = if visualize_ws {
-            visualize_whitespace(sl)
-        } else {
-            sl.to_owned().replace(&['\r', '\n'][..], "")
+        let render_line = |line: &str| {
+            if visualize_ws {
+                visualize_whitespace(line)
+            } else {
+                line.replace(&['\r', '\n'][..], "")
+            }
         };
-        let ll = line_iter.last();
-        let continued_line = if visualize_ws {
-            ll.map(str::to_owned)
-        } else {
-            ll.map(visualize_whitespace)
-        };
+        let start_line = render_line(sl);
+        let continued_line = line_iter.last().map(render_line);
 
         Error {
             variant,
@@ -1010,6 +1008,34 @@ mod tests {
                 "1 | abcdef",
                 "2 | gh",
                 "  | ^----^",
+                "  |",
+                "  = error: big one"
+            ]
+            .join("\n")
+        );
+    }
+
+    #[test]
+    fn display_custom_span_continued_line_whitespace() {
+        let input = "abc\rx\ndef\r\n";
+        let start = Position::new(input, 0).unwrap();
+        let end = Position::new(input, input.len()).unwrap();
+
+        let error: Error<u32> = Error::new_from_span(
+            ErrorVariant::CustomError {
+                message: "error: big one".to_owned(),
+            },
+            start.span(&end),
+        );
+
+        assert_eq!(
+            format!("{error}"),
+            [
+                " --> 1:1",
+                "  |",
+                "1 | abc␍x␊",
+                "2 | def␍␊",
+                "  | ^---^",
                 "  |",
                 "  = error: big one"
             ]
